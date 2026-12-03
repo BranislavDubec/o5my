@@ -6,6 +6,8 @@ export interface PaymentAccountSettings {
   currency: string;
 }
 
+export const WALLET_TOP_UP_MESSAGE_PREFIX = "O5MY WALLET:";
+
 export function normalizeIban(value: string): string {
   return value.replace(/\s+/g, "").toUpperCase();
 }
@@ -38,6 +40,29 @@ export function createPaymentQrPayload(
   const message = sanitizeSpaydValue(payment.description, 60);
   const recipientName = sanitizeSpaydValue(settings.recipientName, 35);
   if (message) fields.push(`MSG:${message}`);
+  if (recipientName) fields.push(`RN:${recipientName}`);
+
+  return fields.join("*");
+}
+
+export function createWalletTopUpQrPayload(
+  settings: PaymentAccountSettings,
+  amount: number,
+  memberName: string,
+): string {
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new Error("Wallet top-up amount must be a positive whole number");
+  }
+
+  const fields = [
+    "SPD*1.0",
+    `ACC:${normalizeIban(settings.iban)}`,
+    `AM:${amount.toFixed(2)}`,
+    `CC:${settings.currency.toUpperCase()}`,
+    `MSG:${sanitizeSpaydValue(`${WALLET_TOP_UP_MESSAGE_PREFIX} ${memberName}`, 60)}`,
+  ];
+
+  const recipientName = sanitizeSpaydValue(settings.recipientName, 35);
   if (recipientName) fields.push(`RN:${recipientName}`);
 
   return fields.join("*");

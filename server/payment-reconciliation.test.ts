@@ -210,6 +210,37 @@ test("bank reconciliation is atomic, precise, idempotent, and retryable", async 
     assert.equal(walletResult.transaction.matchedPaymentId, null);
     assert.equal(store.getWalletBalance(walletUser.id), 500);
 
+    const payAllUser = createUser("Pay all");
+    const payAllPayment = createPayment(payAllUser.id);
+    const payAllBankTransaction = store.importBankTransaction({
+      transactionId: `bank-test-${++sequence}`,
+      amount: 100_000,
+      currency: "CZK",
+      date: "2026-08-17T10:30:00.000Z",
+      payerName: payAllUser.name,
+      payerAccount: "1234567890",
+      payerBankCode: "2010",
+      payerIban: "CZ0000000000000000000000",
+      variableSymbol: null,
+      constantSymbol: null,
+      memo: "O5MY WALLET: Pay all",
+      syncError: null,
+      rawData: "{}",
+      matchedPaymentId: null,
+      syncedAt: "2026-08-17T10:31:00.000Z",
+    });
+    assert.equal(payAllBankTransaction.matched, false);
+    assert.equal(payAllBankTransaction.transaction.matchedPaymentId, null);
+    assert.equal(store.getPayment(payAllPayment.id)?.status, "pending");
+    const payAllReconciliation = store.reconcileBankTransaction({
+      bankTransactionId: payAllBankTransaction.transaction.id,
+      userId: payAllUser.id,
+      actorId: actor.id,
+    });
+    assert.equal(payAllReconciliation.walletCredit, 1_000);
+    assert.equal(store.getPayment(payAllPayment.id)?.status, "paid");
+    assert.equal(store.getWalletBalance(payAllUser.id), 0);
+
     const rejectedUser = createUser("Rejected");
     const underpaidPayment = createPayment(rejectedUser.id);
     const underpaidBankTransaction = createBankTransaction(99_900);
@@ -395,7 +426,7 @@ test("bank reconciliation is atomic, precise, idempotent, and retryable", async 
     assert.equal(ambiguousResult.matched, false);
     assert.equal(ambiguousResult.transaction.matchedPaymentId, null);
 
-    assert.equal(db.select().from(payments).all().filter(payment => payment.status === "paid").length, 11);
+    assert.equal(db.select().from(payments).all().filter(payment => payment.status === "paid").length, 12);
   } finally {
     sqlite.close();
     delete process.env.DATABASE_PATH;

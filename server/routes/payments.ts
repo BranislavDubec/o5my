@@ -4,7 +4,12 @@ import { BankReconciliationError } from "../storage/payments";
 import { requireAdmin, requireManager, requirePaymentAccess } from "../auth";
 import { insertPaymentSchema, type Payment } from "@shared/schema";
 import { FioSyncError, syncFioTransactions } from "../fio-api";
-import { createPaymentQrPayload, isValidIban, normalizeIban } from "../payment-qr";
+import {
+  createPaymentQrPayload,
+  createWalletTopUpQrPayload,
+  isValidIban,
+  normalizeIban,
+} from "../payment-qr";
 import { notifyUsers } from "../notifications";
 import { syncGoogleCalendarEvents } from "../google-calendar";
 
@@ -93,6 +98,36 @@ export function registerPaymentsRoutes(app: Express) {
         description: transaction.description,
         createdAt: transaction.createdAt,
       })),
+    });
+  });
+
+  app.get("/api/wallet/pay-all-qr", requirePaymentAccess, (req, res) => {
+    const outstandingPayments = storage.getPaymentsByUser(req.user!.id)
+      .filter(payment => payment.status !== "paid")
+      .map(payment => Math.max(0, payment.amount - payment.walletAppliedAmount))
+      .filter(amount => amount > 0);
+    const outstandingAmount = outstandingPayments.reduce((sum, amount) => sum + amount, 0);
+    const walletBalance = storage.getWalletBalance(req.user!.id);
+    const transferAmount = Math.max(0, outstandingAmount - walletBalance);
+    if (!Number.isSafeInteger(outstandingAmount) || !Number.isSafeInteger(transferAmount)) {
+      return res.status(500).json({ message: "Celková suma platieb je príliš vysoká" });
+    }
+
+    const currency = storage.getAppSetting("payment_currency") || "CZK";
+    const iban = storage.getAppSetting("payment_iban") || "";
+    const recipientName = storage.getAppSetting("payment_recipient_name") || "O5MY Futsal";
+    const qrPayload = transferAmount > 0 && isValidIban(iban)
+      ? createWalletTopUpQrPayload({ iban, recipientName, currency }, transferAmount, req.user!.name)
+      : null;
+
+    res.json({
+      outstandingAmount,
+      outstandingPaymentCount: outstandingPayments.length,
+      walletBalance,
+      transferAmount,
+      currency,
+      recipientName,
+      qrPayload,
     });
   });
 

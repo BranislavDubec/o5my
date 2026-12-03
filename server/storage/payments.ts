@@ -18,6 +18,7 @@ import type {
 } from '@shared/schema';
 import { db } from "./db";
 import { createPaymentWithWalletInTransaction } from "./helpers";
+import { WALLET_TOP_UP_MESSAGE_PREFIX } from "../payment-qr";
 import type {
   ImportedBankTransaction,
   ReconcileBankTransactionInput,
@@ -70,8 +71,12 @@ function normalizedPersonName(value: string | null | undefined): string {
 
 function findAutomaticPaymentMatch(
   database: any,
-  transaction: Pick<BankTransaction, "amount" | "variableSymbol" | "payerName">,
+  transaction: Pick<BankTransaction, "amount" | "variableSymbol" | "payerName" | "memo">,
 ): { payment?: Payment; variableSymbolAmountMismatch: boolean } {
+  if (transaction.memo?.startsWith(WALLET_TOP_UP_MESSAGE_PREFIX)) {
+    return { variableSymbolAmountMismatch: false };
+  }
+
   const alreadyMatchedPaymentIds = new Set(
     (database.select({ paymentId: bankTransactions.matchedPaymentId })
       .from(bankTransactions)

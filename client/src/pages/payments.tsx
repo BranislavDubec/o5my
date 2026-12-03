@@ -1,8 +1,18 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { QRCodeSVG } from "qrcode.react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { CreditCard, CheckCircle2, Clock, AlertCircle, ChevronRight, WalletCards } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { format, parseISO } from "date-fns";
 import { sk as skLocale, cs as csLocale, enUS as enLocale } from "date-fns/locale";
 import { useI18n } from "@/lib/i18n";
@@ -33,6 +43,16 @@ interface WalletSummary {
   }>;
 }
 
+interface PayAllQuote {
+  outstandingAmount: number;
+  outstandingPaymentCount: number;
+  walletBalance: number;
+  transferAmount: number;
+  currency: string;
+  recipientName: string;
+  qrPayload: string | null;
+}
+
 function formatWalletBalance(balance: number, currency: string, localeTag: string) {
   try {
     return new Intl.NumberFormat(localeTag, {
@@ -46,6 +66,7 @@ function formatWalletBalance(balance: number, currency: string, localeTag: strin
 }
 
 export default function PaymentsPage() {
+  const [payAllOpen, setPayAllOpen] = useState(false);
   const { lang, t } = useI18n();
   const dateLocale = lang === "sk" ? skLocale : lang === "cz" ? csLocale : enLocale;
   const localeTag = lang === "cz" ? "cs-CZ" : lang === "en" ? "en-US" : "sk-SK";
@@ -55,10 +76,19 @@ export default function PaymentsPage() {
   const { data: wallet, isLoading: walletIsLoading, isError: walletHasError } = useQuery<WalletSummary>({
     queryKey: ["/api/wallet"],
   });
+  const {
+    data: payAllQuote,
+    isLoading: payAllIsLoading,
+    isError: payAllHasError,
+  } = useQuery<PayAllQuote>({
+    queryKey: ["/api/wallet/pay-all-qr"],
+    enabled: payAllOpen,
+  });
 
   const totalPaid = payments.filter(p => p.status === "paid").reduce((sum, p) => sum + p.amount, 0);
   const totalPending = payments.filter(p => p.status === "pending").reduce((sum, p) => sum + getOutstandingAmount(p), 0);
   const totalOverdue = payments.filter(p => p.status === "overdue").reduce((sum, p) => sum + getOutstandingAmount(p), 0);
+  const hasOutstandingPayments = payments.some(p => p.status !== "paid" && getOutstandingAmount(p) > 0);
 
   const statusConfig = {
     paid: { label: t("payments.paid"), variant: "default" as const, icon: CheckCircle2, color: "text-green-600 dark:text-green-400" },
@@ -93,7 +123,14 @@ export default function PaymentsPage() {
                 : t("payments.readOnlyHint")}
             </p>
           </div>
-          <Badge variant="outline" className="hidden shrink-0 sm:inline-flex">{t("payments.readOnly")}</Badge>
+          <div className="flex shrink-0 flex-col items-end gap-2">
+            <Badge variant="outline" className="hidden sm:inline-flex">{t("payments.readOnly")}</Badge>
+            {hasOutstandingPayments && (
+              <Button size="sm" onClick={() => setPayAllOpen(true)} data-testid="button-pay-all">
+                <CreditCard className="mr-1 h-4 w-4" />{t("payments.payAll")}
+              </Button>
+            )}
+          </div>
         </CardContent>
       </Card>
 
@@ -198,6 +235,54 @@ export default function PaymentsPage() {
           </p>
         </CardContent>
       </Card>
+
+      <Dialog open={payAllOpen} onOpenChange={setPayAllOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("payments.payAll")}</DialogTitle>
+            <DialogDescription>{t("payments.payAllDescription")}</DialogDescription>
+          </DialogHeader>
+          {payAllIsLoading ? (
+            <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+          ) : payAllHasError || !payAllQuote ? (
+            <p className="text-sm text-destructive">{t("payments.payAllLoadFailed")}</p>
+          ) : (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3 rounded-lg border p-3 text-sm">
+                <span className="text-muted-foreground">{t("payments.payAllOutstanding")}</span>
+                <span className="text-right font-medium tabular-nums">
+                  {formatWalletBalance(payAllQuote.outstandingAmount, payAllQuote.currency, localeTag)}
+                </span>
+                <span className="text-muted-foreground">{t("payments.myWallet")}</span>
+                <span className="text-right font-medium tabular-nums">
+                  {formatWalletBalance(payAllQuote.walletBalance, payAllQuote.currency, localeTag)}
+                </span>
+                <span className="font-semibold">{t("payments.payAllTransfer")}</span>
+                <span className="text-right text-lg font-bold tabular-nums">
+                  {formatWalletBalance(payAllQuote.transferAmount, payAllQuote.currency, localeTag)}
+                </span>
+              </div>
+              {payAllQuote.transferAmount === 0 ? (
+                <p className="rounded-lg border border-green-600/30 bg-green-600/5 p-4 text-center text-sm text-green-700 dark:text-green-400">
+                  {t("payments.payAllWalletCovered")}
+                </p>
+              ) : payAllQuote.qrPayload ? (
+                <div className="flex flex-col items-center gap-3">
+                  <div className="rounded-xl border bg-white p-3" data-testid="pay-all-qr-code">
+                    <QRCodeSVG value={payAllQuote.qrPayload} size={240} level="M" />
+                  </div>
+                  <p className="text-center text-xs text-muted-foreground">{t("payments.payAllQrHint")}</p>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-dashed p-5 text-center">
+                  <p className="text-sm font-medium">{t("paymentDetail.qrUnavailable")}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{t("paymentDetail.qrUnavailableHint")}</p>
+                </div>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

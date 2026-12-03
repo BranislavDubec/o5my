@@ -545,12 +545,11 @@ export default function EventDetailPage() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
-            <Users className="w-4 h-4" />{t("eventDetail.attendanceCount", { count: responses.length })}
+            <Users className="w-4 h-4" />{t("eventDetail.goingCount", { count: going.length })}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div>
-            <p className="text-xs font-medium text-green-600 dark:text-green-400 mb-1">{t("eventDetail.goingCount", { count: going.length })}</p>
             <div className="flex flex-wrap gap-1.5">
               {going.map(r => (
                 <Badge key={r.id} variant="secondary" className="bg-green-500/10 text-green-600 dark:text-green-400">
