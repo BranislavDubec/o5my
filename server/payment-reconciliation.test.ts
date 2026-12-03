@@ -4,6 +4,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { eq } from "drizzle-orm";
+import { createWalletVariableSymbol } from "./payment-qr";
 
 test("bank reconciliation is atomic, precise, idempotent, and retryable", async () => {
   const testDirectory = mkdtempSync(join(tmpdir(), "o5my-bank-reconciliation-"));
@@ -221,25 +222,23 @@ test("bank reconciliation is atomic, precise, idempotent, and retryable", async 
       payerAccount: "1234567890",
       payerBankCode: "2010",
       payerIban: "CZ0000000000000000000000",
-      variableSymbol: null,
+      variableSymbol: createWalletVariableSymbol(payAllUser.id),
       constantSymbol: null,
-      memo: "O5MY WALLET: Pay all",
+      memo: null,
       syncError: null,
       rawData: "{}",
       matchedPaymentId: null,
       syncedAt: "2026-08-17T10:31:00.000Z",
     });
-    assert.equal(payAllBankTransaction.matched, false);
+    assert.equal(payAllBankTransaction.matched, true);
     assert.equal(payAllBankTransaction.transaction.matchedPaymentId, null);
-    assert.equal(store.getPayment(payAllPayment.id)?.status, "pending");
-    const payAllReconciliation = store.reconcileBankTransaction({
-      bankTransactionId: payAllBankTransaction.transaction.id,
-      userId: payAllUser.id,
-      actorId: actor.id,
-    });
-    assert.equal(payAllReconciliation.walletCredit, 1_000);
-    assert.equal(store.getPayment(payAllPayment.id)?.status, "paid");
+    assert.equal(payAllBankTransaction.transaction.reconciledUserId, payAllUser.id);
+    assert.ok(payAllBankTransaction.transaction.reconciledAt);
     assert.equal(store.getWalletBalance(payAllUser.id), 0);
+    assert.equal(store.getPayment(payAllPayment.id)?.status, "paid");
+    const payAllWalletCredit = db.select().from(walletTransactions).all()
+      .find(entry => entry.bankTransactionId === payAllBankTransaction.transaction.id);
+    assert.equal(payAllWalletCredit?.amount, 1_000);
 
     const rejectedUser = createUser("Rejected");
     const underpaidPayment = createPayment(rejectedUser.id);

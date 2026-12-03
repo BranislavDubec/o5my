@@ -117,7 +117,12 @@ export function registerPaymentsRoutes(app: Express) {
     const iban = storage.getAppSetting("payment_iban") || "";
     const recipientName = storage.getAppSetting("payment_recipient_name") || "O5MY Futsal";
     const qrPayload = transferAmount > 0 && isValidIban(iban)
-      ? createWalletTopUpQrPayload({ iban, recipientName, currency }, transferAmount, req.user!.name)
+      ? createWalletTopUpQrPayload(
+        { iban, recipientName, currency },
+        transferAmount,
+        req.user!.name,
+        req.user!.id,
+      )
       : null;
 
     res.json({

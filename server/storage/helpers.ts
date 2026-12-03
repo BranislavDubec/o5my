@@ -15,6 +15,7 @@ import type {
   WalletTransaction,
   InsertEvent,
 } from '@shared/schema';
+import { isWalletVariableSymbol } from "../payment-qr";
 
 function normalizeEventTime(value?: string | null) {
   if (!value) return value ?? null;
@@ -118,8 +119,13 @@ function createPaymentWithWalletInTransaction(tx: any, payment: InsertPayment): 
     }).run();
   }
 
+  const variableSymbol = String(created.id);
+  if (isWalletVariableSymbol(variableSymbol)) {
+    throw new Error("Variabilný symbol platby koliduje s rozsahom peňaženky");
+  }
+
   return tx.update(payments)
-    .set({ variableSymbol: String(created.id) })
+    .set({ variableSymbol })
     .where(eq(payments.id, created.id))
     .returning()
     .get() as Payment;

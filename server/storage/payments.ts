@@ -18,7 +18,12 @@ import type {
 } from '@shared/schema';
 import { db } from "./db";
 import { createPaymentWithWalletInTransaction } from "./helpers";
-import { WALLET_TOP_UP_MESSAGE_PREFIX } from "../payment-qr";
+import {
+  isWalletVariableSymbol,
+  parseWalletVariableSymbol,
+  WALLET_TOP_UP_MESSAGE_PREFIX,
+} from "../payment-qr";
+import { canViewPersonalPayments } from "@shared/roles";
 import type {
   ImportedBankTransaction,
   ReconcileBankTransactionInput,
@@ -359,18 +364,31 @@ export class PaymentsStore {
       let reconciledUserId: number | null = null;
       let reconciledAt: string | null = null;
       let syncError = tx.syncError;
+      let walletDepositUserId: number | null = null;
 
       if (!syncError
         && Number.isSafeInteger(tx.amount)
         && tx.amount > 0
         && tx.currency === "CZK") {
-        const match = findAutomaticPaymentMatch(database, tx);
-        if (match.payment) {
-          matchedPaymentId = match.payment.id;
-          reconciledUserId = match.payment.userId;
-          reconciledAt = new Date().toISOString();
-        } else if (match.variableSymbolAmountMismatch) {
-          syncError = "amount_mismatch";
+        if (isWalletVariableSymbol(tx.variableSymbol)) {
+          const userId = parseWalletVariableSymbol(tx.variableSymbol);
+          const user = userId === null
+            ? undefined
+            : database.select().from(users).where(eq(users.id, userId)).get() as User | undefined;
+          if (tx.amount % 100 === 0 && user?.isActive && user.emailVerified && canViewPersonalPayments(user.role)) {
+            walletDepositUserId = user.id;
+            reconciledUserId = user.id;
+            reconciledAt = new Date().toISOString();
+          }
+        } else {
+          const match = findAutomaticPaymentMatch(database, tx);
+          if (match.payment) {
+            matchedPaymentId = match.payment.id;
+            reconciledUserId = match.payment.userId;
+            reconciledAt = new Date().toISOString();
+          } else if (match.variableSymbolAmountMismatch) {
+            syncError = "amount_mismatch";
+          }
         }
       }
 
@@ -390,7 +408,22 @@ export class PaymentsStore {
           .run();
       }
 
-      return { transaction, created: true, matched: matchedPaymentId !== null };
+      if (walletDepositUserId !== null) {
+        database.insert(walletTransactions).values({
+          userId: walletDepositUserId,
+          bankTransactionId: transaction.id,
+          paymentId: null,
+          amount: tx.amount / 100,
+          description: `Vklad z bankovej transakcie ${tx.transactionId}`,
+        }).run();
+        settleEligiblePaymentsInTransaction(database, walletDepositUserId);
+      }
+
+      return {
+        transaction,
+        created: true,
+        matched: matchedPaymentId !== null || walletDepositUserId !== null,
+      };
     });
   }
 
