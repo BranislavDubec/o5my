@@ -240,6 +240,28 @@ test("bank reconciliation is atomic, precise, idempotent, and retryable", async 
       .find(entry => entry.bankTransactionId === payAllBankTransaction.transaction.id);
     assert.equal(payAllWalletCredit?.amount, 1_000);
 
+    const ignoredUser = createUser("Ignored target");
+    const ignoredPayment = createPayment(ignoredUser.id);
+    const strangerTransaction = createBankTransaction(100_000, { payerName: "Unknown person" });
+    const ignoredTransaction = store.ignoreBankTransaction(strangerTransaction.id, actor.id);
+    assert.equal(ignoredTransaction.matchedPaymentId, null);
+    assert.equal(ignoredTransaction.reconciledUserId, null);
+    assert.equal(ignoredTransaction.reconciledBy, actor.id);
+    assert.ok(ignoredTransaction.reconciledAt);
+    assert.equal(store.getPayment(ignoredPayment.id)?.status, "pending");
+    assert.equal(store.getWalletBalance(ignoredUser.id), 0);
+    assert.equal(store.getUnmatchedBankTransactions().some(transaction => (
+      transaction.id === strangerTransaction.id
+    )), false);
+    expectReconciliationError(
+      () => store.reconcileBankTransaction({
+        bankTransactionId: strangerTransaction.id,
+        userId: ignoredUser.id,
+        actorId: actor.id,
+      }),
+      "TRANSACTION_ALREADY_RECONCILED",
+    );
+
     const rejectedUser = createUser("Rejected");
     const underpaidPayment = createPayment(rejectedUser.id);
     const underpaidBankTransaction = createBankTransaction(99_900);

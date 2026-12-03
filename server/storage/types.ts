@@ -225,6 +225,7 @@ export interface IStorage {
     created: boolean;
     matched: boolean;
   };
+  ignoreBankTransaction(bankTransactionId: number, actorId: number): BankTransaction;
   reconcileBankTransaction(input: ReconcileBankTransactionInput): ReconcileBankTransactionResult;
   retryUnmatchedBankTransactions(): RetryBankTransactionMatchingResult;
 

@@ -336,6 +336,46 @@ export class PaymentsStore {
       .filter(tx => tx.matchedPaymentId === null && tx.reconciledAt === null);
   }
 
+  ignoreBankTransaction(bankTransactionId: number, actorId: number): BankTransaction {
+    if (!Number.isInteger(bankTransactionId) || bankTransactionId <= 0
+      || !Number.isInteger(actorId) || actorId <= 0) {
+      throw new BankReconciliationError("INVALID_INPUT", "Neplatné údaje na ignorovanie transakcie", 400);
+    }
+
+    return db.transaction(database => {
+      const transaction = database.select().from(bankTransactions)
+        .where(eq(bankTransactions.id, bankTransactionId))
+        .get() as BankTransaction | undefined;
+      if (!transaction) {
+        throw new BankReconciliationError("TRANSACTION_NOT_FOUND", "Banková transakcia nebola nájdená", 404);
+      }
+
+      const existingWalletCredit = database.select().from(walletTransactions)
+        .where(eq(walletTransactions.bankTransactionId, transaction.id))
+        .get();
+      if (transaction.matchedPaymentId !== null
+        || transaction.reconciledUserId !== null
+        || transaction.reconciledBy !== null
+        || transaction.reconciledAt !== null
+        || existingWalletCredit) {
+        throw new BankReconciliationError(
+          "TRANSACTION_ALREADY_RECONCILED",
+          "Banková transakcia už bola spracovaná",
+          409,
+        );
+      }
+
+      return database.update(bankTransactions)
+        .set({
+          reconciledBy: actorId,
+          reconciledAt: new Date().toISOString(),
+        })
+        .where(eq(bankTransactions.id, transaction.id))
+        .returning()
+        .get() as BankTransaction;
+    });
+  }
+
   importBankTransaction(tx: ImportedBankTransaction): {
     transaction: BankTransaction;
     created: boolean;

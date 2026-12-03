@@ -142,6 +142,7 @@ export class DatabaseStorage implements IStorage {
   getAllBankTransactions = this.payments.getAllBankTransactions;
   getUnmatchedBankTransactions = this.payments.getUnmatchedBankTransactions;
   importBankTransaction = this.payments.importBankTransaction;
+  ignoreBankTransaction = this.payments.ignoreBankTransaction;
   reconcileBankTransaction = this.payments.reconcileBankTransaction;
   retryUnmatchedBankTransactions = this.payments.retryUnmatchedBankTransactions;
 

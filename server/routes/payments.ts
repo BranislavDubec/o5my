@@ -405,6 +405,15 @@ export function registerPaymentsRoutes(app: Express) {
     }
   });
 
+  app.post("/api/bank/transactions/:id/ignore", requireAdmin, (req, res) => {
+    try {
+      const transaction = storage.ignoreBankTransaction(Number(req.params.id), req.user!.id);
+      res.json(transaction);
+    } catch (error) {
+      sendBankReconciliationError(res, error);
+    }
+  });
+
   app.post("/api/bank/transactions/retry-matching", requireAdmin, (_req, res) => {
     try {
       res.json(storage.retryUnmatchedBankTransactions());

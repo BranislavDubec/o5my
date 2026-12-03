@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Shield, RefreshCw, Banknote, Clock, CheckCircle2, Landmark, WalletCards, Plus, Minus, Trash2, Link2 } from "lucide-react";
+import { Shield, RefreshCw, Banknote, Clock, CheckCircle2, Landmark, WalletCards, Plus, Minus, Trash2, Link2, Ban } from "lucide-react";
 import { format } from "date-fns";
 import { sk as skLocale, cs as csLocale, enUS as enLocale } from "date-fns/locale";
 import { useI18n } from "@/lib/i18n";
@@ -29,6 +29,7 @@ interface BankTransaction {
   syncError: string | null;
   matchedPaymentId: number | null;
   reconciledUserId: number | null;
+  reconciledBy: number | null;
   reconciledAt: string | null;
 }
 
@@ -51,7 +52,7 @@ interface BankPayment {
   variableSymbol: string | null;
 }
 
-type TransactionFilter = "processing" | "matched" | "wallet" | "errors" | "all";
+type TransactionFilter = "processing" | "matched" | "wallet" | "ignored" | "errors" | "all";
 
 interface BankSettings {
   hasToken: boolean;
@@ -87,6 +88,7 @@ export default function AdminBank() {
   const [transactionFilter, setTransactionFilter] = useState<TransactionFilter>("processing");
   const [transactionMonth, setTransactionMonth] = useState("all");
   const [resolvingTransaction, setResolvingTransaction] = useState<BankTransaction | null>(null);
+  const [ignoringTransaction, setIgnoringTransaction] = useState<BankTransaction | null>(null);
   const [resolutionUserId, setResolutionUserId] = useState("");
   const [resolutionTarget, setResolutionTarget] = useState("wallet");
   const [paymentAccount, setPaymentAccount] = useState({
@@ -188,6 +190,16 @@ export default function AdminBank() {
     onError: (err: any) => toast({ title: t("adminBank.reconciliationFailed"), description: err.message, variant: "destructive" }),
   });
 
+  const ignoreTransactionMutation = useMutation({
+    mutationFn: (transactionId: number) => apiRequest("POST", `/api/bank/transactions/${transactionId}/ignore`, {}),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/bank/transactions?limit=500"] });
+      toast({ title: t("adminBank.transactionIgnored") });
+      setIgnoringTransaction(null);
+    },
+    onError: (err: any) => toast({ title: t("adminBank.ignoreFailed"), description: err.message, variant: "destructive" }),
+  });
+
   const retryMatchingMutation = useMutation({
     mutationFn: async () => {
       const response = await apiRequest("POST", "/api/bank/transactions/retry-matching", {});
@@ -279,6 +291,18 @@ export default function AdminBank() {
     }
   };
   const isReconciledTransaction = (transaction: BankTransaction) => !!transaction.reconciledAt || !!transaction.reconciledUserId;
+  const isIgnoredTransaction = (transaction: BankTransaction) => (
+    !!transaction.reconciledAt
+    && !!transaction.reconciledBy
+    && !transaction.reconciledUserId
+    && !transaction.matchedPaymentId
+  );
+  const canIgnoreTransaction = (transaction: BankTransaction) => (
+    !transaction.matchedPaymentId
+    && !transaction.reconciledUserId
+    && !transaction.reconciledBy
+    && !transaction.reconciledAt
+  );
   const isActionableTransaction = (transaction: BankTransaction) => (
     transaction.amount > 0
     && transaction.currency.toUpperCase() === "CZK"
@@ -297,12 +321,13 @@ export default function AdminBank() {
     switch (transactionFilter) {
       case "processing": return isActionableTransaction(transaction);
       case "matched": return !!transaction.matchedPaymentId;
-      case "wallet": return isReconciledTransaction(transaction) && !transaction.matchedPaymentId;
+      case "wallet": return isReconciledTransaction(transaction) && !transaction.matchedPaymentId && !isIgnoredTransaction(transaction);
+      case "ignored": return isIgnoredTransaction(transaction);
       case "errors": return !!transaction.syncError;
       default: return true;
     }
   });
-  const visibleTransactions = transactionFilter === "processing" || transactionMonth !== "all"
+  const visibleTransactions = transactionFilter === "processing" || transactionFilter === "ignored" || transactionMonth !== "all"
     ? filteredTransactions
     : filteredTransactions.slice(0, 20);
   const sortedUsers = users
@@ -602,6 +627,7 @@ export default function AdminBank() {
                   <SelectItem value="processing">{t("adminBank.filterProcessing")}</SelectItem>
                   <SelectItem value="matched">{t("adminBank.filterMatched")}</SelectItem>
                   <SelectItem value="wallet">{t("adminBank.filterWallet")}</SelectItem>
+                  <SelectItem value="ignored">{t("adminBank.filterIgnored")}</SelectItem>
                   <SelectItem value="errors">{t("adminBank.filterErrors")}</SelectItem>
                   <SelectItem value="all">{t("adminBank.filterAll")}</SelectItem>
                 </SelectContent>
@@ -616,9 +642,9 @@ export default function AdminBank() {
             </p>
           ) : (
             visibleTransactions.map(tx => (
-              <div key={tx.id} className="flex items-center gap-3 p-2 rounded-lg border border-border" data-testid={`card-tx-${tx.id}`}>
-                <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${tx.matchedPaymentId ? "bg-green-500/15 text-green-600" : isReconciledTransaction(tx) ? "bg-blue-500/15 text-blue-600" : "bg-muted text-muted-foreground"}`}>
-                  {tx.matchedPaymentId ? <CheckCircle2 className="w-4 h-4" /> : isReconciledTransaction(tx) ? <WalletCards className="w-4 h-4" /> : <Banknote className="w-4 h-4" />}
+              <div key={tx.id} className="flex items-center gap-3 p-2 rounded-lg border border-border" data-testid={`card-tx-${tx.id}`} data-transaction-status={isIgnoredTransaction(tx) ? "ignored" : undefined}>
+                <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${isIgnoredTransaction(tx) ? "bg-muted text-muted-foreground" : tx.matchedPaymentId ? "bg-green-500/15 text-green-600" : isReconciledTransaction(tx) ? "bg-blue-500/15 text-blue-600" : "bg-muted text-muted-foreground"}`}>
+                  {isIgnoredTransaction(tx) ? <Ban className="w-4 h-4" /> : tx.matchedPaymentId ? <CheckCircle2 className="w-4 h-4" /> : isReconciledTransaction(tx) ? <WalletCards className="w-4 h-4" /> : <Banknote className="w-4 h-4" />}
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium">{formatTransactionMoney(tx.amount, tx.currency)}</p>
@@ -634,7 +660,9 @@ export default function AdminBank() {
                   )}
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-2">
-                  {tx.matchedPaymentId ? (
+                  {isIgnoredTransaction(tx) ? (
+                    <Badge variant="outline" className="text-xs">{t("adminBank.ignored")}</Badge>
+                  ) : tx.matchedPaymentId ? (
                     <Badge variant="default" className="bg-green-600 text-xs">{t("adminBank.matched")}</Badge>
                   ) : isReconciledTransaction(tx) ? (
                     <Badge variant="default" className="bg-blue-600 text-xs">{t("adminBank.wallet")}</Badge>
@@ -646,6 +674,17 @@ export default function AdminBank() {
                   {isActionableTransaction(tx) && (
                     <Button size="sm" variant="outline" onClick={() => openReconciliation(tx)} data-testid={`button-resolve-tx-${tx.id}`}>
                       {t("adminBank.resolve")}
+                    </Button>
+                  )}
+                  {canIgnoreTransaction(tx) && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-muted-foreground hover:text-destructive"
+                      onClick={() => setIgnoringTransaction(tx)}
+                      data-testid={`button-ignore-tx-${tx.id}`}
+                    >
+                      <Ban className="mr-1 h-4 w-4" />{t("adminBank.ignore")}
                     </Button>
                   )}
                 </div>
@@ -691,7 +730,7 @@ export default function AdminBank() {
               </div>
 
               <div className="space-y-2">
-                <Label>{t("adminBank.player")}</Label>
+                <Label>{t("adminBank.recipientMember")}</Label>
                 <Select value={resolutionUserId} onValueChange={value => {
                   setResolutionUserId(value);
                   setResolutionTarget("wallet");
@@ -705,6 +744,7 @@ export default function AdminBank() {
                     ))}
                   </SelectContent>
                 </Select>
+                <p className="text-xs text-muted-foreground">{t("adminBank.thirdPartyPayerHint")}</p>
                 {selectedUser && (
                   <p className="text-xs text-muted-foreground">
                     {t("adminBank.currentWallet", { amount: formatMoney(selectedUser.walletBalance ?? 0) })}
@@ -758,6 +798,39 @@ export default function AdminBank() {
                 </Button>
               </DialogFooter>
             </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!ignoringTransaction} onOpenChange={open => {
+        if (!open) setIgnoringTransaction(null);
+      }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>{t("adminBank.ignoreTitle")}</DialogTitle></DialogHeader>
+          {ignoringTransaction && (
+            <div className="space-y-4">
+              <p className="text-sm">
+                {t("adminBank.ignoreConfirm", {
+                  payer: ignoringTransaction.payerName || t("adminBank.unknownPayer"),
+                  amount: formatTransactionMoney(ignoringTransaction.amount, ignoringTransaction.currency),
+                })}
+              </p>
+              <p className="text-sm text-muted-foreground">{t("adminBank.ignoreEffect")}</p>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setIgnoringTransaction(null)}>
+                  {t("common.cancel")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={ignoreTransactionMutation.isPending}
+                  onClick={() => ignoreTransactionMutation.mutate(ignoringTransaction.id)}
+                  data-testid="button-confirm-ignore-transaction"
+                >
+                  {ignoreTransactionMutation.isPending ? t("common.saving") : t("adminBank.ignore")}
+                </Button>
+              </DialogFooter>
+            </div>
           )}
         </DialogContent>
       </Dialog>
